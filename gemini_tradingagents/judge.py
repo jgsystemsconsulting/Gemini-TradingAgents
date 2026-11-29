@@ -90,10 +90,18 @@ def judge(llm, sym, metrics_txt, stages, mandate, dry_run=False):
     prompt = _prompt(sym, metrics_txt, stages, mandate)
     if dry_run:
         return parse_json(llm.ask("judge", model, INSTRUCTION, prompt, schema=SCHEMA)), "dry-run"
+    use_adk = False
+    reason = "google-adk not installed"
     try:
         import google.adk  # noqa: F401
+        if model.startswith("gemini"):
+            use_adk = True
+        else:
+            reason = f"google-adk skipped: {model} is not a Gemini model id"
     except ImportError:
-        return parse_json(llm.ask("judge", model, INSTRUCTION, prompt, schema=SCHEMA)), "gemini_tradingagents.llm (google-adk not installed)"
+        pass
+    if not use_adk:
+        return parse_json(llm.ask("judge", model, INSTRUCTION, prompt, schema=SCHEMA)), f"gemini_tradingagents.llm ({reason})"
     text = asyncio.run(_adk(model, prompt))
     llm.usage.add("judge (ADK; tokens in ADK logs)", model, 0, 0, 0.0)
     return parse_json(text), "google-adk LlmAgent"

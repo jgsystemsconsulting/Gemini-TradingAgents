@@ -213,7 +213,7 @@ Computed in Python:
 ## Cost
 {tool_cost_table(r['stages'])}
 
-Direct Gemini calls by gemini-tradingagents:
+Direct LLM calls by gemini-tradingagents:
 {usage_table}
 
 List prices per 1M tokens: Hydrogen $1.50/$7.50, Argon and Carbon $2/$10 (until Nov 30 2026), Neon $3/$15. Cached input is billed lower by Google, so real cost is at or below these numbers. On the free tier (Hydrogen) the actual cost is $0.

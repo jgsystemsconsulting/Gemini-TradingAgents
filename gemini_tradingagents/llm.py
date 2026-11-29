@@ -1,4 +1,9 @@
-"""Gemini API client: plain HTTPS (no SDK), disk cache, token and cost accounting, dry-run mode."""
+"""OpenAI-compatible chat client (9router or any /v1 endpoint): plain HTTPS (no SDK), disk cache, token and cost accounting, dry-run mode.
+
+Forked from upstream: upstream spoke the Gemini v1beta REST shape; every direct model call now goes
+to GD_LLM_BASE_URL (default http://127.0.0.1:20128/v1) in OpenAI chat-completions format.
+Class names kept (Gemini/GeminiError) so call sites stay untouched.
+"""
 import hashlib
 import json
 import os
@@ -9,25 +14,12 @@ from pathlib import Path
 
 from .roles import PRICES
 
-BASE_URL = os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
+BASE_URL = os.environ.get("GD_LLM_BASE_URL", "http://127.0.0.1:20128/v1")
 CACHE_DIR = Path(os.environ.get("GD_CACHE_DIR", ".gd_cache"))
 
 
 class GeminiError(RuntimeError):
     pass
-
-
-def billing_hint(model, msg):
-    import re
-    if "free_tier" in msg and "limit: 0" in msg:
-        return (f"Model {model} needs billing on your Google project (AI Studio > Set up billing), "
-                f"or set GD_MODEL_*=gemini-4-hydrogen in .env")
-    if "free_tier" in msg:
-        q = re.search(r'"quotaValue": "(\d+)"', msg)
-        d = re.search(r'"retryDelay": "(\d+)s"', msg)
-        return (f"Free-tier limit reached for {model}" + (f" ({q.group(1)} requests/day)" if q else "")
-                + (f"; resets in ~{int(d.group(1)) // 3600} h" if d else "") + ". Enable billing in AI Studio for full runs.")
-    return None
 
 
 class Usage:
@@ -52,12 +44,12 @@ class Gemini:
     """One client for every role. `dry_run` returns a placeholder instead of calling the API."""
 
     def __init__(self, api_key=None, dry_run=False, use_cache=True):
-        self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        self.api_key = api_key or os.environ.get("GD_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or os.environ.get("GEMINI_API_KEY")
         self.dry_run = dry_run
         self.use_cache = use_cache
         self.usage = Usage()
         if not dry_run and not self.api_key:
-            raise SystemExit("No GEMINI_API_KEY found. Put it in .env (see .env.example) or run with --dry-run.")
+            raise SystemExit("No GD_LLM_API_KEY found. Put the router key in .env (see .env.example) or run with --dry-run.")
 
     def ask(self, role, model, system, prompt, json_mode=False, schema=None):
         json_mode = json_mode or schema is not None
@@ -73,37 +65,40 @@ class Gemini:
                 text = json.dumps({"dry_run": True, "role": role, "verdict": "NO-GO", "reasons": ["dry run, no model called"]})
             self.usage.add(role + " (dry-run, input estimate)", model, len(prompt) // 4, 0, 0.0)
             return text
-        body = {
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            # Gemini 4 ignores temperature/top_p/top_k, so none are sent.
-            "generationConfig": {},
-        }
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        body = {"model": model, "messages": messages}
         if json_mode:
-            body["generationConfig"]["responseMimeType"] = "application/json"
-            if schema:  # structured output: the API enforces the shape, Python still validates
-                body["generationConfig"]["responseSchema"] = schema
+            body["response_format"] = {"type": "json_object"}
+            if schema:  # shape guidance in-band; the server only guarantees valid JSON, Python still validates
+                messages[0]["content"] += "\nReturn JSON of exactly this shape:\n" + json.dumps(schema)
         req = urllib.request.Request(
-            f"{BASE_URL}/models/{model}:generateContent",
+            f"{BASE_URL}/chat/completions",
             data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
         )
         t0 = time.time()
         for attempt in range(4):
             try:
                 with urllib.request.urlopen(req, timeout=300) as r:
-                    data = json.loads(r.read())
+                    raw = r.read().decode("utf-8", errors="replace").strip()
+                # 9router appends an SSE terminator after streamed upstreams ("}data: [DONE]")
+                if raw.endswith("data: [DONE]"):
+                    raw = raw[: -len("data: [DONE]")].strip()
+                data = json.loads(raw)
                 break
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="ignore")[:400]
                 if e.code in (429, 500, 503) and attempt < 3:
                     time.sleep(2 ** attempt * 3)
                     continue
-                raise GeminiError(billing_hint(model, msg) or f"Gemini API error {e.code} for {model} ({role}): {msg[:200]}")
-        cand = (data.get("candidates") or [{}])[0]
-        text = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []))
-        um = data.get("usageMetadata", {})
-        self.usage.add(role, model, um.get("promptTokenCount", 0), um.get("candidatesTokenCount", 0) + um.get("thoughtsTokenCount", 0), time.time() - t0)
+                raise GeminiError(f"LLM API error {e.code} for {model} ({role}): {msg[:200]}")
+        choices = data.get("choices") or []
+        if not choices:
+            raise GeminiError(f"LLM API returned no choices for {model} ({role}): {json.dumps(data)[:200]}")
+        text = choices[0].get("message", {}).get("content") or ""
+        um = data.get("usage", {})
+        details = um.get("completion_tokens_details") or {}
+        self.usage.add(role, model, um.get("prompt_tokens", 0), um.get("completion_tokens", 0) + details.get("reasoning_tokens", 0), time.time() - t0)
         if self.use_cache:
             CACHE_DIR.mkdir(exist_ok=True)
             cpath.write_text(json.dumps({"model": model, "text": text}), encoding="utf-8")

@@ -64,8 +64,8 @@ def think(llm, sym, snapshot, dry_run=False):
         text = llm.ask("brain", model_for("strategist"), "You are the lead analyst of a trading desk.", q, schema=PLAN_SCHEMA)
         plan = parse_json(text)
         if "strategies" in plan and not plan.get("dry_run"):
-            plan["source"] = "direct Gemini (" + model_for("strategist") + ")"
-            return plan, {**stage, "status": "ok (direct Gemini)", "output": json.dumps(plan, indent=1)}
+            plan["source"] = "direct LLM (" + model_for("strategist") + ")"
+            return plan, {**stage, "status": "ok (direct LLM)", "output": json.dumps(plan, indent=1)}
         raise ValueError("no plan in the answer")
     except Exception as e:
         return dict(DEFAULT_PLAN), {**stage, "status": "failed: default plan used", "output": "", "stderr": str(e)[:600]}

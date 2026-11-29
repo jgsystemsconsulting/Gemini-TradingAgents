@@ -63,7 +63,7 @@ def doctor():
     except ImportError:
         print("  google-adk     missing (judge falls back to plain HTTPS)")
     print("Keys (set or not, values never printed):")
-    for k in ["GEMINI_API_KEY", "FINANCIAL_DATASETS_API_KEY", "X402_WALLET_PRIVATE_KEY", "TAURIC_API_KEY", "ALPACA_KEY", "ALPACA_SECRET", "SEC_USER_AGENT"]:
+    for k in ["GD_LLM_API_KEY", "GEMINI_API_KEY", "FINANCIAL_DATASETS_API_KEY", "X402_WALLET_PRIVATE_KEY", "TAURIC_API_KEY", "ALPACA_KEY", "ALPACA_SECRET", "SEC_USER_AGENT"]:
         print(f"  {k:28s} {'set' if os.environ.get(k) else '-'}")
 
 
@@ -136,7 +136,8 @@ def main(argv=None):
         return doctor()
     if args.cmd == "models":
         for role, m in ((r, model_for(r)) for r in ROLES):
-            print(f"{m:20s} ${PRICES[m][0]}/{PRICES[m][1]} per 1M  {JOBS[role]}")
+            pin, pout = PRICES.get(m, (0.0, 0.0))  # router models bill subscriptions, not per token
+            print(f"{m:20s} ${pin}/{pout} per 1M  {JOBS[role]}")
         return 0
     from .audit import audit, audit_md
     llm = Gemini(dry_run=args.dry_run)
