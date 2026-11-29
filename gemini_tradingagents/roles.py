@@ -14,8 +14,8 @@ PRICES = {
 }
 
 ROLES = {
-    # Fast daily driver. Squeezes raw data and filings into short notes
-    "collector": "glm/glm-5.3-flash",
+    # Data + backtests: needs an agentic model that executes the plan, not one that re-verifies forever
+    "collector": "xai/grok-4.5",
     # Flagship reasoning model. Three analysts run in parallel
     "analyst": "xai/grok-4.7",
     # Debate + trade plan
