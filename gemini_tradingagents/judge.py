@@ -101,7 +101,12 @@ def judge(llm, sym, metrics_txt, stages, mandate, dry_run=False):
     except ImportError:
         pass
     if not use_adk:
-        return parse_json(llm.ask("judge", model, INSTRUCTION, prompt, schema=SCHEMA)), f"gemini_tradingagents.llm ({reason})"
+        v = parse_json(llm.ask("judge", model, INSTRUCTION, prompt, schema=SCHEMA))
+        if not isinstance(v, dict) or "verdict" not in v:
+            # Jane Street rule 1 (fail closed on bad data): a judge answer without a verdict counts as NO-GO.
+            v = {"verdict": "NO-GO", "decision": "no trade",
+                 "reasons": ["judge returned no verdict (invalid or echoed schema) - fail closed", str(v)[:300]]}
+        return v, f"gemini_tradingagents.llm ({reason})"
     text = asyncio.run(_adk(model, prompt))
     llm.usage.add("judge (ADK; tokens in ADK logs)", model, 0, 0, 0.0)
     return parse_json(text), "google-adk LlmAgent"

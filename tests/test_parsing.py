@@ -9,7 +9,7 @@ def test_vibe_answer_from_trace_and_metrics(tmp_path, monkeypatch):
     run_dir = tmp_path / "runs" / "r1"
     (run_dir / "artifacts").mkdir(parents=True)
     (run_dir / "artifacts" / "metrics.csv").write_text("strategy,cagr,sharpe\nbuy_and_hold,0.21,1.1\n", encoding="utf-8")
-    monkeypatch.setattr(stages, "_vibe_trace_answer", lambda run_id: "ANSWER for " + run_id)
+    monkeypatch.setattr(stages, "_vibe_trace_answer", lambda run_id, session_id=None: "ANSWER for " + run_id)
     stdout = json.dumps({"status": "success", "run_id": "r1", "run_dir": str(run_dir), "reason": ""})
     out = stages._vibe_answer(stdout, time.time())
     assert out.startswith("ANSWER for r1") and "buy_and_hold,0.21,1.1" in out

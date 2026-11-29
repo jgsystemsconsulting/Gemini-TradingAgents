@@ -89,13 +89,16 @@ TRACE_READER = (
     "print(json.dumps(a[-1] if a else ''))\n")
 
 
-def _vibe_trace_answer(run_id):
-    """The answer text lives in Vibe-Trading's trace; read it with Vibe's own TraceWriter in its own venv."""
+def _vibe_trace_answer(run_id, session_id=None):
+    """The answer text lives in Vibe-Trading's trace; read it with Vibe's own TraceWriter in its own venv.
+
+    Sessioned CLI runs write trace.jsonl under sessions/<session_id>/, keyed by session id, not run id —
+    the session id comes from <run_dir>/req.json (context.session_id). Fall back to the run id."""
     py = Path(vibe_exe()).with_name("python.exe" if os.name == "nt" else "python")
     if not py.exists():
         return ""
     try:
-        p = subprocess.run([str(py), "-c", TRACE_READER, run_id], capture_output=True, text=True, encoding="utf-8",
+        p = subprocess.run([str(py), "-c", TRACE_READER, session_id or run_id], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=60, env={**os.environ, "VIBE_TRADING_HOME": str(vibe_home())})
         return json.loads(p.stdout.strip().splitlines()[-1]) if p.returncode == 0 and p.stdout.strip() else ""
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, IndexError):
@@ -110,7 +113,13 @@ def _vibe_answer(stdout, since):
             j = json.loads(line)
         except json.JSONDecodeError:
             continue
-        ans = _vibe_trace_answer(j["run_id"]) if j.get("run_id") else ""
+        sid = ""
+        try:
+            req = json.loads((Path(j.get("run_dir") or "") / "req.json").read_text(encoding="utf-8"))
+            sid = (req.get("context") or {}).get("session_id") or ""
+        except (OSError, json.JSONDecodeError, AttributeError):
+            pass
+        ans = _vibe_trace_answer(j["run_id"], sid) if j.get("run_id") else ""
         mfile = Path(j.get("run_dir") or "") / "artifacts" / "metrics.csv"
         if mfile.is_file():
             ans += "\n\nBacktest metrics (artifacts/metrics.csv):\n" + mfile.read_text(encoding="utf-8", errors="ignore")[:4000]
@@ -146,14 +155,21 @@ def vibe_usage(since):
     return tot
 
 
+def _llm_env(role):
+    """Env for the vibe-trading CLI: OpenAI-compatible endpoint (9router fork), no Google key needed."""
+    return {"LANGCHAIN_PROVIDER": "openai", "LANGCHAIN_MODEL_NAME": model_for(role),
+            "OPENAI_API_KEY": os.environ.get("GD_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or "",
+            "OPENAI_BASE_URL": os.environ.get("GD_LLM_BASE_URL", "http://127.0.0.1:20128/v1"),
+            "VIBE_TRADING_HOME": str(vibe_home())}
+
+
 def vibe_trading(sym, dry_run=False, deep=False, plan="(no plan: test a 20/50 SMA crossover)", iters=None):
     import time
     since = time.time() - 1
     iters = str(iters or os.environ.get("GD_VIBE_MAX_ITER", "30" if deep else "10"))
     prompt = (VIBE_PROMPT if deep else VIBE_PROMPT_FAST).format(sym=sym, plan=plan)
     cmd = [vibe_exe(), "--no-rich", "-p", prompt, "--max-iter", iters, "--json"]
-    env = {"LANGCHAIN_PROVIDER": "gemini", "LANGCHAIN_MODEL_NAME": model_for("collector"), "GEMINI_API_KEY": _key(),
-           "VIBE_TRADING_HOME": str(vibe_home())}
+    env = _llm_env("collector")
     r = _run("Vibe-Trading", cmd, env, dry_run)
     r["model"] = model_for("collector")
     if not dry_run:
@@ -169,8 +185,7 @@ def committee(sym, dry_run=False):
     market = "crypto" if sym.upper().endswith(("USDT", "-USDT", "-USD")) else "US"
     cmd = [vibe_exe(), "--swarm-run", "investment_committee", json.dumps({"target": sym, "market": market})]
     # bundled presets pin no model, so LANGCHAIN_MODEL_NAME decides what every committee agent runs on
-    env = {"LANGCHAIN_PROVIDER": "gemini", "LANGCHAIN_MODEL_NAME": model_for("analyst"), "GEMINI_API_KEY": _key(),
-           "VIBE_TRADING_HOME": str(vibe_home())}
+    env = _llm_env("analyst")
     r = _run("Investment committee (Vibe-Trading)", cmd, env, dry_run)
     r["model"] = model_for("analyst")
     if not dry_run:

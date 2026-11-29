@@ -70,7 +70,8 @@ class Gemini:
         if json_mode:
             body["response_format"] = {"type": "json_object"}
             if schema:  # shape guidance in-band; the server only guarantees valid JSON, Python still validates
-                messages[0]["content"] += "\nReturn JSON of exactly this shape:\n" + json.dumps(schema)
+                messages[0]["content"] += ("\nRespond with ONLY one JSON object having exactly these fields and enum values "
+                                           "(never echo the schema itself, no commentary):\n" + json.dumps(schema))
         req = urllib.request.Request(
             f"{BASE_URL}/chat/completions",
             data=json.dumps(body).encode(),
